@@ -39,9 +39,32 @@ jobs:
           fi
           echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
 
+      - name: Accept Android SDK licenses
+        run: |
+          SDKM=$(ls -d "$ANDROID_HOME"/cmdline-tools/*/bin/sdkmanager | head -n 1)
+          yes | "$SDKM" --licenses > /dev/null || true
+
       - name: Build APK
         working-directory: ${{ env.PROJECT_DIR }}
-        run: gradle assembleDebug --no-daemon --stacktrace
+        shell: bash
+        run: |
+          for i in 1 2 3; do
+            echo "第 $i 次构建"
+            if gradle assembleDebug --no-daemon --stacktrace \
+                -Dorg.gradle.internal.http.connectionTimeout=120000 \
+                -Dorg.gradle.internal.http.socketTimeout=120000 > build.log 2>&1; then
+              cat build.log
+              exit 0
+            fi
+            cat build.log
+            [ "$i" -lt 3 ] && sleep 30
+          done
+          MSG=$( { grep '^e: ' build.log | head -n 10; sed -n '/What went wrong:/,/\* Try:/p' build.log | head -n 30; } || true )
+          MSG=${MSG//'%'/'%25'}
+          MSG=${MSG//$'\r'/'%0D'}
+          MSG=${MSG//$'\n'/'%0A'}
+          echo "::error title=构建失败原因::$MSG"
+          exit 1
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
